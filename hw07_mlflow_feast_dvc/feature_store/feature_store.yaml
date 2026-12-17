@@ -1,0 +1,9 @@
+project: olistguard_features
+registry: data/registry.db
+provider: local
+online_store:
+  type: redis
+  connection_string: localhost:6379
+# Offline store: локальный Parquet (как в демо лекции 7). ClickHouse — источник DWH/dbt, не Feast offline в HW07.
+offline_store:
+  type: file

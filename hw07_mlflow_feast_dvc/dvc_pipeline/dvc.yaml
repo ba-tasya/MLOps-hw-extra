@@ -1,0 +1,13 @@
+stages:
+  preprocess:
+    cmd: python ../../common/prepare_fraud_dataset.py --output-dir data/
+    deps:
+      - ../../common/prepare_fraud_dataset.py
+      - ../../common/raw
+    params:
+      - split.random_seed
+      - split.test_cutoff_date
+    outs:
+      - data/train_fraud.parquet
+      - data/test_fraud.parquet
+      - data/customer_features.parquet

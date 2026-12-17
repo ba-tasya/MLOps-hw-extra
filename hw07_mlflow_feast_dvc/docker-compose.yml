@@ -1,0 +1,100 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: olistguard-mlflow-postgres
+    environment:
+      POSTGRES_USER: mlflow_user
+      POSTGRES_PASSWORD: mlflow_password
+      POSTGRES_DB: mlflow_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mlflow_user -d mlflow_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: pgsty/silo:RELEASE.2026-10-15T00-00-00Z
+    container_name: olistguard-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minio_admin
+      MINIO_ROOT_PASSWORD: minio_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+
+  create_buckets:
+    image: pgsty/silo:RELEASE.2026-10-15T00-00-00Z
+    container_name: olistguard-minio-create-buckets
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until (/usr/bin/mc alias set myminio http://minio:9000 minio_admin minio_password); do
+        echo 'Waiting for MinIO...';
+        sleep 2;
+      done;
+      /usr/bin/mc mb --ignore-existing myminio/mlflow-artifacts;
+      /usr/bin/mc mb --ignore-existing myminio/dvc-storage;
+      /usr/bin/mc anonymous set download myminio/mlflow-artifacts;
+      echo 'Buckets created successfully!';
+      exit 0;
+      "
+
+  redis:
+    image: redis:7-alpine
+    container_name: olistguard-feast-redis
+    ports:
+      - "6379:6379"
+
+  # Локальный CH только для изолированного стенда HW07.
+  # Для сквозного пайплайна используйте ClickHouse из HW03 (:8123) —
+  # не поднимайте этот сервис вместе с HW03 (конфликт :8123).
+  # Запуск: docker compose --profile with-local-ch up -d
+  clickhouse:
+    profiles: ["with-local-ch"]
+    image: clickhouse/clickhouse-server:24.8
+    container_name: olistguard-feast-clickhouse
+    ports:
+      - "8123:8123"
+    environment:
+      CLICKHOUSE_DB: olist_dwh
+
+  mlflow:
+    # Мажор как в демо лекции 7 (MLflow 3.x); образ с psycopg2/boto3
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: olistguard-mlflow:3.15.1
+    container_name: olistguard-mlflow-server
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      create_buckets:
+        condition: service_completed_successfully
+    ports:
+      - "5000:5000"
+    environment:
+      AWS_ACCESS_KEY_ID: minio_admin
+      AWS_SECRET_ACCESS_KEY: minio_password
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      MLFLOW_S3_IGNORE_TLS: "true"
+    command: >
+      mlflow server
+      --backend-store-uri postgresql://mlflow_user:mlflow_password@postgres:5432/mlflow_db
+      --artifacts-destination s3://mlflow-artifacts
+      --serve-artifacts
+      --host 0.0.0.0
+      --port 5000
+
+volumes:
+  postgres-data:
+  minio-data:
